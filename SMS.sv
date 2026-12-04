@@ -35,7 +35,7 @@ assign {SD_SCK, SD_MOSI, SD_CS} = '1;
 assign LED_USER  = cart_download | bios_download | gg_bios_download | bk_state | (status[25] & bk_pending);
 assign LED_DISK  = 0;
 assign LED_POWER = 0;
-assign BUTTONS   = osd_btn;
+assign BUTTONS   = {1'b0, osd_btn | llapi_osd};
 assign VGA_SCALER= 0;
 assign VGA_DISABLE = 0;
 wire ss_freeze;
@@ -248,7 +248,7 @@ parameter CONF_STR = {
 	"P2O[65:64],P1 Controller,SMS 2B,MD 3B,MD 6B;",
 	"P2O[67:66],P2 Controller,SMS 2B,MD 3B,MD 6B;",
 	"P2OE,Multitap,Disabled,Port1;",
-	"P2oNO,USERIO,Off,SNAC,Gear2Gear;",
+	"P2oNO,USERIO,Off,SNAC,Gear2Gear,LLAPI 1.2;",
 	"D3P2OH,Pause Btn Combo,No,Yes;",
 	"P2-;",
 	"D2P2OIJ,Gun Control,Disabled,Joy1,Joy2,Mouse;",
@@ -435,6 +435,7 @@ wire reset_active = raw_reset | ram_clr_run;
 
 //////////////////   HPS I/O   ///////////////////
 wire [31:0] joy_0, joy_1, joy_2, joy_3;
+wire [31:0] usb_joy_0, usb_joy_1, usb_joy_2, usb_joy_3;
 wire  [7:0] joy[4];
 wire  [7:0] joy0_x,joy0_y,joy1_x,joy1_y;
 wire  [7:0] paddle_0, paddle_1;
@@ -480,10 +481,10 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(0)) hps_io
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
 
-	.joystick_0(joy_0),
-	.joystick_1(joy_1),
-	.joystick_2(joy_2),
-	.joystick_3(joy_3),
+	.joystick_0(usb_joy_0),
+	.joystick_1(usb_joy_1),
+	.joystick_2(usb_joy_2),
+	.joystick_3(usb_joy_3),
 	.joystick_l_analog_0({joy0_y, joy0_x}),
 	.joystick_l_analog_1({joy1_y, joy1_x}),
 	.paddle_0(paddle_0),
@@ -1364,10 +1365,30 @@ wire [31:0] p2_joy = status[1] ? joy_0 : joy_1;
 
 wire [1:0] userio_mode = status[56:55];
 wire       userio_snac = userio_mode == 2'd1;
+wire       userio_llapi = userio_mode == 2'd3;
 wire       gg_link = (userio_mode == 2'd2) & gg;
 wire [6:0] gg_link_in;
 wire [6:0] gg_link_out;
 wire [6:0] gg_user_out;
+reg  [6:0] native_user_out = 7'b1111111;
+wire [6:0] llapi_user_out;
+wire llapi_osd;
+assign USER_OUT = userio_llapi ? llapi_user_out : native_user_out;
+
+// Port types stay attached to console ports. Only devices are swapped.
+// LLAPI shares the upstream joy path, including System E, savestate masking,
+// multitap and the MD3/MD6 pad emulator; native analog peripherals are intact.
+sms_llapi_bridge llapi_bridge (
+    .clk_50(CLK_50M), .clk_sys(clk_sys), .reset(RESET | ~locked),
+    .selected(userio_llapi), .osd_open(OSD_STATUS), .vblank(VBlank),
+    .user_in(USER_IN), .user_out(llapi_user_out),
+    .emulated_type_0(md_pad_enable ? (swap ? p2_controller_type : p1_controller_type) : 2'd0),
+    .emulated_type_1(md_pad_enable ? (swap ? p1_controller_type : p2_controller_type) : 2'd0),
+    .usb_joy_0(usb_joy_0), .usb_joy_1(usb_joy_1),
+    .usb_joy_2(usb_joy_2), .usb_joy_3(usb_joy_3),
+    .joy_0(joy_0), .joy_1(joy_1), .joy_2(joy_2), .joy_3(joy_3),
+    .osd(llapi_osd), .connected()
+);
 wire       raw_serial = userio_snac & ~gg_link;
 wire pause_combo = status[17];
 wire swap = status[1];
@@ -1468,7 +1489,7 @@ always @(posedge clk_sys) begin
 		joya_th <=  swap ? 1'b1 : joyser_th;
 		joyb_th <=  swap ? joyser_th : 1'b1;
 
-		USER_OUT <= {swap ? joyb_tr_out : joya_tr_out, 1'b1, swap ? joyb_th_out : joya_th_out, 4'b1111 };
+		native_user_out <= {swap ? joyb_tr_out : joya_tr_out, 1'b1, swap ? joyb_th_out : joya_th_out, 4'b1111 };
 
 	end else begin
 		joya <= ~joy[jcnt];
@@ -1490,7 +1511,7 @@ always @(posedge clk_sys) begin
 
 		if(reset_active | ~status[14]) jcnt <= 0;
 
-		USER_OUT <= gg_link ? gg_user_out : 7'b1111111;
+		native_user_out <= gg_link ? gg_user_out : 7'b1111111;
 	end
 
 	if(gun_en) begin
@@ -1508,6 +1529,12 @@ always @(posedge clk_sys) begin
 	if (paddle_en) begin
 		{joya[0], joya[1], joya[2], joya[3], joya[5]} <= {paddle_0_nib, paddle_0_tr};
 		{joyb[0], joyb[1], joyb[2], joyb[3], joyb[5]} <= {paddle_1_nib, paddle_1_tr};
+		// Paddle axes remain on their physical USB indices. Keep Fire 1 on
+		// the same devices when digital LLAPI pads occupy the joystick slots.
+		if (userio_llapi) begin
+			joya[4] <= ~usb_joy_0[4];
+			joyb[4] <= ~usb_joy_1[4];
+		end
 	end
 end
 
@@ -1759,7 +1786,9 @@ lightgun lightgun
 
 	.JOY_X(gun_mode[0] ? joy0_x : joy1_x),
 	.JOY_Y(gun_mode[0] ? joy0_y : joy1_y),
-	.JOY(gun_mode[0] ? joy_0[7:0] : joy_1[7:0]),
+	// Aim and trigger use the same physical USB joystick, even when LLAPI
+	// devices occupy the digital joystick slots. Gun Port remains independent.
+	.JOY(gun_mode[0] ? usb_joy_0[7:0] : usb_joy_1[7:0]),
 
 	.HDE(~HBlank),
 	.VDE(~VBlank),
