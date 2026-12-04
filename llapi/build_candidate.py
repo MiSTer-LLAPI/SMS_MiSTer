@@ -18,11 +18,13 @@ from build_helpers.evidence import (
 from build_helpers.latest_upstream import (
     LEGACY_SHA, UPSTREAM_REPOSITORY, UPSTREAM_SHA, latest_upstream_evidence,
 )
+from build_helpers.quartus_runner import (
+    BUILD_IMAGE, QUARTUS_TOOLS, cleanup_container, container_command, version_evidence,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER_SHA256 = "e25b23648bab350b452ddf95bc0c02bc0d53407a7751d3ca95de125f6c5de88a"
 ADAPTER_SHA256 = "c049811ae75104598d4872e109aef84447cbd41024aec600795968194fb48e75"
-BUILD_IMAGE = "jotego/jtcore20@sha256:a0397645aeac483f90718c89e5fd491c4889db6e4202bcba7f7f7770e14beb6b"
 SETTINGS_SUFFIXES = {".qsf", ".qpf", ".qip", ".sdc", ".tcl", ".qdf"}
 REPORT_SUFFIXES = {".rpt", ".summary", ".smsg", ".pin", ".done"}
 
@@ -142,7 +144,9 @@ def build_candidate(revision, output):
         "legacy_llapi_commit": LEGACY_SHA, "driver_version": "1.2",
         "driver_sha256": DRIVER_SHA256, "adapter_sha256": ADAPTER_SHA256,
         "driver_verified": False, "latest_upstream_passed": False,
-        "build_image": os.environ.get("BUILD_IMAGE"), "expected_build_image": BUILD_IMAGE,
+        "build_image": BUILD_IMAGE, "expected_build_image": BUILD_IMAGE,
+        "reported_build_image": os.environ.get("BUILD_IMAGE"),
+        "compiler_version_passed": False,
         "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
         "trigger_sha": os.environ.get("GITHUB_SHA"), "started_at": datetime.now(timezone.utc).isoformat(),
         "compile_success": False, "multicorner_sta_success": False, "rbf_generated": False,
@@ -164,14 +168,26 @@ def build_candidate(revision, output):
     multicorner_started = None
 
     def invoke(command, filename, timeout):
-        record = {"command": command, "log": filename, "timeout_seconds": timeout}
+        actual = command
+        container = None
+        if command[0] in QUARTUS_TOOLS:
+            actual, container = container_command(command, ROOT)
+        record = {"command": actual, "requested_command": command,
+                  "log": filename, "timeout_seconds": timeout}
+        if container:
+            record.update(container_name=container, build_image=BUILD_IMAGE)
         info["commands"].append(record)
         try:
-            record["returncode"] = run_command(command, output / filename, timeout)
+            record["returncode"] = run_command(actual, output / filename, timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             record["error"] = str(exc)
             record["returncode"] = None
             info["errors"].append(str(exc))
+        finally:
+            if container:
+                record["container_cleanup"] = cleanup_container(container)
+                if not record["container_cleanup"]["accepted"]:
+                    raise RuntimeError("Compiler container cleanup failed: " + container)
         return record["returncode"]
 
     try:
@@ -185,6 +201,20 @@ def build_candidate(revision, output):
         info["preexisting_timing_exception_directives"] = [line.strip() for line in
             (ROOT / "sys/sys_top.sdc").read_text().splitlines() if re.match(
                 r"\s*(set_false_path|set_clock_groups|set_multicycle_path)\b", line)]
+        # Reject a stale checkout before downloading the compiler as well as
+        # after the download; retain both independent observations.
+        before_pull = latest_upstream_evidence(ROOT / "llapi/UPSTREAM.json")
+        info["upstream_before_image_pull"] = before_pull
+        save_json(output / "UPSTREAM-BEFORE-PULL.json", before_pull)
+        if not before_pull["accepted"]:
+            info["latest_upstream"] = before_pull
+            save_json(output / "UPSTREAM-LATEST.json", before_pull)
+            raise RuntimeError("Latest upstream verification failed: " + before_pull.get("error", "evidence rejected"))
+        # Pull separately so a large image download cannot consume the short
+        # version-probe timeout. Python and Git keep running on the current host.
+        info["image_pull_returncode"] = invoke(["docker", "pull", BUILD_IMAGE], "docker-pull.log", 1800)
+        if info["image_pull_returncode"] != 0:
+            raise RuntimeError("Pinned Quartus image pull failed")
         # Repeat the workflow's early query after any container-image download,
         # immediately before Quartus. Local builds receive the same live gate.
         info["latest_upstream"] = latest_upstream_evidence(ROOT / "llapi/UPSTREAM.json")
@@ -195,6 +225,11 @@ def build_candidate(revision, output):
         info["version_returncode"] = invoke(["quartus_sh", "--version"], "quartus-version.log", 30)
         if info["version_returncode"] != 0:
             raise RuntimeError("Quartus version command failed")
+        info["compiler_version"] = version_evidence((output / "quartus-version.log").read_text())
+        info["compiler_version_passed"] = info["compiler_version"]["accepted"]
+        save_json(output / "COMPILER-VERSION.json", info["compiler_version"])
+        if not info["compiler_version_passed"]:
+            raise RuntimeError("Quartus version does not match the reviewed native SMS compiler contract")
         compile_started = time.time_ns()
         info["compile_returncode"] = invoke(
             ["quartus_sh", "--flow", "compile", revision, "-c", revision], "compile.log", 7200)
@@ -262,7 +297,7 @@ def build_candidate(revision, output):
             shutil.copy2(generated_id, target)
             info["generated_inputs_sha256"] = {"build_id.v": sha256(target)}
         info["compile_and_timing_passed"] = all(info[key] for key in (
-            "latest_upstream_passed", "compile_success", "five_category_timing_passed", "multicorner_timing_passed",
+            "latest_upstream_passed", "compiler_version_passed", "compile_success", "five_category_timing_passed", "multicorner_timing_passed",
             "constraints_passed", "synthesis_driver_verified")) and not info["errors"]
         info["finished_at"] = datetime.now(timezone.utc).isoformat()
         info["report_files_sha256"] = {str(path.relative_to(output)): sha256(path)
