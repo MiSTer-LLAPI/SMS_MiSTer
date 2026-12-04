@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "checked_date": "2026-12-04",
+  "upstream_repository": "MiSTer-devel/SMS_MiSTer",
+  "upstream_branch": "master",
+  "upstream_commit": "bb77fbd8deca57e384d276e0ddb0454ee0242d32",
+  "original_llapi_repository": "MiSTer-LLAPI/SMS_MiSTer",
+  "original_llapi_commit": "de92ad2b4a40391d41eacb5e0ce681fa9ef27e47",
+  "common_ancestor": "0d6981b751bc0669ee9de45469b2a4beb3a59d2c",
+  "upstream_only_commits_before_refresh": 76,
+  "driver_version": "1.2",
+  "driver_path": "llapi/rtl/llapi_protocol.sv",
+  "driver_sha256": "e25b23648bab350b452ddf95bc0c02bc0d53407a7751d3ca95de125f6c5de88a",
+  "controller_adapter_sha256": "c049811ae75104598d4872e109aef84447cbd41024aec600795968194fb48e75",
+  "native_source_changes": ["SMS.sv", "files.qip"],
+  "user_io_mode": {"off": 0, "snac": 1, "gear2gear": 2, "llapi12": 3},
+  "snapshot_bits_per_port": 20,
+  "hardware_validation": "pending",
+  "physical_cdc_validation": "pending",
+  "stable_accepted": false
+}
