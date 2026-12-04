@@ -177,6 +177,8 @@ def build_candidate(revision, output):
         if container:
             record.update(container_name=container, build_image=BUILD_IMAGE)
         info["commands"].append(record)
+        phase = Path(filename).stem
+        print(f"[{datetime.now(timezone.utc).isoformat()}] {phase}: started", flush=True)
         try:
             record["returncode"] = run_command(actual, output / filename, timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -184,6 +186,8 @@ def build_candidate(revision, output):
             record["returncode"] = None
             info["errors"].append(str(exc))
         finally:
+            print(f"[{datetime.now(timezone.utc).isoformat()}] {phase}: finished; "
+                  f"returncode={record.get('returncode')}", flush=True)
             if container:
                 record["container_cleanup"] = cleanup_container(container)
                 if not record["container_cleanup"]["accepted"]:
