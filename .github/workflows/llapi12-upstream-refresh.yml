@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      BUILD_IMAGE: jotego/jtcore20@sha256:a0397645aeac483f90718c89e5fd491c4889db6e4202bcba7f7f7770e14beb6b
+      BUILD_IMAGE: raetro/quartus@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -51,11 +51,7 @@ jobs:
         id: compile
         run: |
           set -euo pipefail
-          docker run --rm --network host --entrypoint /bin/bash \
-            -e GITHUB_SHA -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e BUILD_IMAGE \
-            -v "$PWD:/core" -w /core "$BUILD_IMAGE" -ec '
-              git config --global --add safe.directory /core
-              python3 llapi/build_candidate.py --revision SMS --output llapi-reports/build'
+          python3 llapi/build_candidate.py --revision SMS --output llapi-reports/build
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

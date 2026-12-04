@@ -109,9 +109,17 @@ class RejectionGates(unittest.TestCase):
 
                 def command(argv, log, timeout):
                     log.write_text("Synthetic command fixture\n")
+                    if argv[:2] == ["docker", "pull"]:
+                        return 0
+                    # Preserve the report fixtures while exercising the actual
+                    # Docker command construction used by the host wrapper.
+                    tool = Path(argv[argv.index("--entrypoint") + 1]).name
+                    if "--version" in argv:
+                        log.write_text("Quartus Prime Shell\nVersion 17.0.2 Build 602 07/19/2017 SJ Lite Edition\n")
+                        return 0
                     generated = root / "output_files"
                     generated.mkdir(exist_ok=True)
-                    if argv[0] == "quartus_sta":
+                    if tool == "quartus_sta":
                         (generated / "SMS.sta.rpt").write_text(multi)
                         return 0
                     if "compile" in argv:
@@ -126,6 +134,7 @@ class RejectionGates(unittest.TestCase):
                      mock.patch.object(build, "preflight", return_value=["SMS.qsf", "sys/sys_top.sdc"]), \
                      mock.patch.object(build, "git", return_value="a" * 40), \
                      mock.patch.object(build, "latest_upstream_evidence", return_value={"accepted": True}), \
+                     mock.patch.object(build, "cleanup_container", return_value={"accepted": True}), \
                      mock.patch.object(build, "run_command", side_effect=command):
                     receipt = build.build_candidate("SMS", output)
                 self.assertIs(receipt["compile_and_timing_passed"], accepted)
