@@ -27,7 +27,7 @@ namespace eval ::sms_llapi_cdc {
         set actual {}
         foreach_in_collection item $selected {lappend actual [get_register_info $item -name]}
         if {[llength $actual] != 1 || [lindex $actual 0] ne $name} {
-            error "SMS LLAPI CDC: ambiguous selection for $name"
+            error "SMS LLAPI CDC: ambiguous selection for $name; count=[llength $actual]; selected=$actual"
         }
         return $selected
     }

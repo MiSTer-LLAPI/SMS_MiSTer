@@ -52,7 +52,10 @@ pins the exact source bytes used and rejects source changes during the run.
   20-bit payload width, with two clock ratios.
 - **CDC constraint inventory:** Tcl stubs verify 46 unique physical net bounds
   and rejection of missing, duplicate or ambiguous register names and missing
-  synchronizer stages.
+   synchronizer stages. Router-created `~DUPLICATE` registers must fail even
+   when their names do not directly match a selector. The production QIP is
+   checked for preservation, anti-duplication and retiming settings scoped only
+   to `llapi_snapshot_cdc`; changed settings or a broader scope are rejected.
 - **Integration contracts:** byte identity of the production engine/adapter,
   QIP source/constraint selection, preserved USERIO indices 0/1/2 and one
   exclusive native/LLAPI pin driver are checked.

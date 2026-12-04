@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 TIMING_CATEGORIES = {"setup", "hold", "recovery", "removal", "minimum pulse width"}
+TIMING_FAILURE_MESSAGE = "Critical Warning (332148): Timing requirements not met"
 EXPECTED_CORNERS = {
     f"{speed} 1100mV {temperature}C Model"
     for speed in ("Slow", "Fast") for temperature in (-40, 100)
@@ -46,6 +47,8 @@ def timing_evidence(path, started_ns, multicorner=False):
     try:
         raw = read_report(path, started_ns)
         result["report_sha256"] = sha256(path)
+        result["timing_failure_messages"] = [line.strip() for line in raw.splitlines()
+                                             if line.strip() == TIMING_FAILURE_MESSAGE]
         rows = [(kind.lower().strip(), finite_number(number)) for kind, number in re.findall(
             r"Worst-case ([A-Za-z ]+?) slack is\s+(\S+)", raw)]
         if TIMING_CATEGORIES - {kind for kind, _ in rows}:
@@ -84,9 +87,11 @@ def timing_evidence(path, started_ns, multicorner=False):
             for corner, categories in corners.items():
                 if TIMING_CATEGORIES - categories.keys() or any(not values for values in categories.values()):
                     raise ValueError(f"Missing or empty timing category for {corner}")
-        result["accepted"] = bool(all_nonnegative)
-        if not result["accepted"]:
+        result["accepted"] = bool(all_nonnegative) and not result["timing_failure_messages"]
+        if not all_nonnegative:
             result["error"] = "At least one reported slack or TNS is negative"
+        elif result["timing_failure_messages"]:
+            result["error"] = "Quartus reports unmet timing requirements (332148)"
     except (OSError, ValueError) as exc:
         result["error"] = str(exc)
     return result
@@ -112,8 +117,12 @@ def constraints_evidence(path, started_ns):
         messages = [line.strip() for line in raw.splitlines() if re.search(
             r"(?:Error|Warning|Info)(?:\s*\(\d+\))?:.*(?:SDC|constraint|false.path|unconstrained|ignored|LLAPI CDC)", line, re.I)]
         result["constraint_messages"] = messages
+        # This exact message reports timing failure, not failure to read/apply an
+        # SDC. timing_evidence retains it and rejects timing; all other critical
+        # warnings and every error remain fatal here.
         fatal = [line.strip() for line in raw.splitlines() if re.match(
-            r"\s*(?:Error|Critical Warning)(?:\s*\(\d+\))?:", line)]
+            r"\s*(?:Error|Critical Warning)(?:\s*\(\d+\))?:", line)
+            and line.strip() != TIMING_FAILURE_MESSAGE]
         # A successfully read SDC is not enough if one of its LLAPI queries or
         # physical constraints was subsequently ignored.
         fatal += [line for line in messages if re.search(r"llapi|mailbox|holding\[", line, re.I)

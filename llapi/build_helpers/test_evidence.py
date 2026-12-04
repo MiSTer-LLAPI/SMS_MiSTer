@@ -10,7 +10,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build_helpers.evidence import (EXPECTED_CORNERS, REQUIRED_NETLIST_FILES, TIMING_CATEGORIES,
-                                   constraints_evidence, synthesis_evidence, timing_evidence)
+                                   TIMING_FAILURE_MESSAGE, constraints_evidence,
+                                   synthesis_evidence, timing_evidence)
 import build_candidate as build
 
 
@@ -68,12 +69,37 @@ class RejectionGates(unittest.TestCase):
                  (sdc_report().replace("llapi/constraints.sdc", "other.sdc"), False),
                  (sdc_report().replace("; OK ;", "; FAILED ;", 1), False),
                  (sdc_report() + "Warning (332174): Ignored constraint in llapi/constraints.sdc\n", False),
-                 (sdc_report() + "Error: SMS LLAPI CDC: missing register\n", False)]
+                 (sdc_report() + "Error: SMS LLAPI CDC: missing register\n", False),
+                 (sdc_report() + "Critical Warning (332148): Different critical warning\n", False),
+                 (sdc_report() + "Critical Warning (332149): Timing requirements not met\n", False),
+                 (sdc_report() + "Error (332148): Timing requirements not met\n", False)]
         with tempfile.TemporaryDirectory() as temporary:
             report = Path(temporary) / "SMS.sta.rpt"
             for text, accepted in cases:
                 report.write_text(text)
                 self.assertIs(constraints_evidence(report, 0)["accepted"], accepted)
+
+    def test_timing_warning_is_separate_from_constraint_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "SMS.sta.rpt"
+            for negative_slack in (False, True):
+                with self.subTest(negative_slack=negative_slack):
+                    timing = timing_report()
+                    if negative_slack:
+                        timing = timing.replace("; 0.100 ;", "; -0.146 ;", 1)
+                    raw = timing + sdc_report() + TIMING_FAILURE_MESSAGE + "\n"
+                    report.write_text(raw)
+                    self.assertTrue(constraints_evidence(report, 0)["accepted"])
+                    timed = timing_evidence(report, 0, True)
+                    self.assertFalse(timed["accepted"])
+                    self.assertEqual(timed["timing_failure_messages"], [TIMING_FAILURE_MESSAGE])
+                    error = ("Error (332000): SMS LLAPI CDC: ambiguous selection for "
+                             "port[0].mailbox|holding[20]\n")
+                    report.write_text(raw + error)
+                    rejected = constraints_evidence(report, 0)
+                    self.assertFalse(rejected["accepted"])
+                    self.assertIn(error.strip(), rejected["fatal_messages"])
+                    self.assertNotIn(TIMING_FAILURE_MESSAGE, rejected["fatal_messages"])
 
     def test_synthesis_requires_used_sources_and_two_implemented_engines(self):
         good = map_report()
