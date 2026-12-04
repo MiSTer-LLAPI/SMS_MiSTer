@@ -27,7 +27,9 @@ port (
 	y					: in  STD_LOGIC_VECTOR (8 downto 0);
 	collide			: out std_logic;
 	overflow			: out std_logic;
-	color				: out STD_LOGIC_VECTOR (3 downto 0));
+	color				: out STD_LOGIC_VECTOR (3 downto 0);
+	-- Save-state: reset scanner to clean state when '1' (held one cycle)
+	ss_regs_set		: in  STD_LOGIC := '0');
 end vdp_sprites;
 
 architecture Behavioral of vdp_sprites is
@@ -76,7 +78,9 @@ begin
 			-- between x=255 and x=511 in some way inside the shifters, or we'll have spurious
 			-- signals difficult to filter outside them. The compare operators are kept
 			-- outside the module to avoid to have them duplicated 64 times.
-			load  => shift='0' and x<256, --load range
+			-- Mode 4 X=0 stores FF: load at x=511, not the x=255 alias.
+			load  => shift='0' and ((smode_M4='1' and (x<255 or x=511)) or
+									 (smode_M4='0' and x<256)),
 			x248  => shift='1' and (x<248 or x>=504) and smode_M4='1', --load range for shifted sprites
 			x224  => smode_M4='0' and (x<223 or x>=480), -- load range for shifted mode2 spr
 			m4 => smode_M4='1',
@@ -86,7 +90,8 @@ begin
 			spr_d2=> spr_d2(i),
 			spr_d3=> spr_d3(i),
 			color => spr_color(i),
-			active=> spr_active(i)
+			active=> spr_active(i),
+			ss_regs_set => ss_regs_set
 		);
 
 	end generate;
@@ -117,7 +122,22 @@ begin
 		variable delta : std_logic_vector(8 downto 0);
 	begin
 		if rising_edge(clk_sys) then
-			if ce_spload='1' then
+			-- Save-state restore: reset scanner fully so first frame after load
+			-- uses correct sprite data for y=0 (no stale phantom sprites/state).
+			if ss_regs_set = '1' then
+				count    <= 0;
+				enable   <= (others => false);
+				state    <= WAITING;
+				index    <= (others => '0');
+				overflow <= '0';
+				for i in 0 to MAX_SPPL loop
+					spr_x(i)  <= (others => '0');
+					spr_d0(i) <= (others => '0');
+					spr_d1(i) <= (others => '0');
+					spr_d2(i) <= (others => '0');
+					spr_d3(i) <= (others => '0');
+				end loop;
+			elsif ce_spload='1' then
 			
 				if x=257 then  -- we need step 256 to display the very last sprite pixel
 									-- and one more pixel because the test here is made sync'ed

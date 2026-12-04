@@ -1,0 +1,66 @@
+name: SMS upstream refresh and LLAPI 1.2 experimental build
+on:
+  # push runs from this feature branch before the workflow reaches master.
+  push:
+    branches: [feature/llapi12-upstream-refresh]
+  # The manual UI is available once the workflow exists on the default branch.
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sms-llapi12-upstream-refresh
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install functional verification tools
+        run: sudo apt-get update -qq && sudo apt-get install -y iverilog tcl
+      - name: Check SMS mappings, serial protocol and coherent controller inputs
+        run: python3 llapi/tests/run_tests.py --output llapi-reports/functional
+      - name: Verify build evidence rejection gates
+        run: python3 -m unittest discover -s llapi/build_helpers -p 'test_*.py' -v
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: SMS-LLAPI12-functional-evidence
+          path: llapi-reports/functional/
+          if-no-files-found: error
+  compile:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BUILD_IMAGE: raetro/quartus@sha256:55442b161163dc7723e3d4917ce046fcb682478365fe9320756c9a4ae7d7d4ce
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require UPSTREAM.json to match the latest official master
+        run: >-
+          python3 llapi/build_helpers/latest_upstream.py
+          --manifest llapi/UPSTREAM.json
+          --output llapi-reports/upstream/UPSTREAM-LATEST.json
+      - name: Compile SMS and preserve native and multicorner evidence
+        id: compile
+        run: |
+          set -euo pipefail
+          python3 llapi/build_candidate.py --revision SMS --output llapi-reports/build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: SMS-LLAPI12-latest-upstream-evidence
+          path: llapi-reports/upstream/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && steps.compile.outcome != 'skipped'
+        with:
+          name: SMS-LLAPI12-original-reports-and-experimental-rbf
+          path: llapi-reports/build/
+          if-no-files-found: error
