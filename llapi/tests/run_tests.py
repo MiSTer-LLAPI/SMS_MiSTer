@@ -107,7 +107,8 @@ def main():
 
     if not args.native_only:
         try:
-            log = command("cdc_inventory", ["tclsh", "llapi/tests/test_cdc_constraints.tcl", "llapi/constraints.sdc"], 30)
+            log = command("cdc_inventory", ["tclsh", "llapi/tests/test_cdc_constraints.tcl",
+                                            "llapi/constraints.sdc", "files.qip"], 30)
             if not log.startswith("PASS "):
                 raise AssertionError("CDC inventory did not reach PASS")
             results.append({"case": "cdc_inventory", "passed": True, "result": log})
